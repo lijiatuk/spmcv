@@ -26,6 +26,22 @@ def parse_plate(text: str):
     return (hits[0] if hits else None), hits[:5]
 
 
+def plate_format_ok(plate: str | None) -> bool:
+    """车牌格式是否合法：7 位普通车牌，或末位 D/F 的 8 位新能源车牌。
+
+    只做格式校验，不猜省份字母。OCR 把末位 D 读成 0 时（鲁Q15070D →
+    鲁Q150700）会在这里被拦下，调用方可以再用紧框重读一次。
+    """
+    if not plate:
+        return False
+    p = plate.strip().upper()
+    if not PLATE_RE.fullmatch(p):
+        return False
+    if len(p) == 8:
+        return p[-1] in "DF"
+    return True
+
+
 LABEL_RE = re.compile(r"(?:车辆识别代号|车辆识别代码|车架号|车辆VIN|VIN)", re.IGNORECASE)
 SERIAL_RE = re.compile(r"出厂编号\s*[:：]?\s*([A-HJ-NPR-Z0-9]{7,9})")
 
@@ -82,6 +98,58 @@ def _vin_shape(v: str) -> bool:
     return True
 
 
+def vin_checksum_from_fields(fields: dict) -> bool:
+    """Prefer the OCR service's flag; fall back to a local ISO-3779 check.
+
+    OCR 服务版本不一致时旧镜像不会带 vin_checksum_ok，静默放行的风险比
+    本地多算一次更大——所以这里不信任缺失值。
+    """
+    ok = fields.get("vin_checksum_ok")
+    if ok is not None:
+        return bool(ok)
+    vin = fields.get("vin")
+    return bool(vin) and vin_checksum_ok(vin)
+
+
+def text_review_reasons(scene: str, fields: dict, box_missing: bool = False) -> list[str]:
+    """严格解析后的复核原因（只是 need_review，不代表 422）。
+
+    _character 与 /v1/recognize 共用这一份，避免两处口径漂移：
+    - 车牌缺失/格式不合法 → 复核；
+    - VIN 校验位不通过、只读到尾段 → 复核（值仍保留，不丢弃）；
+    - 里程无检测框、走整图兜底 → 复核。
+    """
+    reasons: list[str] = []
+    vin = fields.get("vin")
+    partial = fields.get("vin_partial")
+
+    if scene == "arrival_plate":
+        plate = fields.get("plate")
+        if not plate:
+            reasons.append("未识别到车牌")
+        elif not plate_format_ok(plate):
+            reasons.append(f"车牌格式不合法（{plate}）")
+        return reasons
+
+    if scene in ("license_vin", "frame_vin", "service_front"):
+        if not vin and partial:
+            # 服务单首页经常只登记 VIN 后 6~8 位，补全需要人工对照证件。
+            suffix = "，需人工补全" if scene == "service_front" else ""
+            reasons.append(f"VIN 仅识别到尾段 {partial}{suffix}")
+        elif not vin:
+            reasons.append("未识别到 VIN")
+        elif not vin_checksum_from_fields(fields):
+            reasons.append(f"VIN 校验位不通过（{vin}），疑似误读，需人工确认")
+        return reasons
+
+    if scene == "odometer":
+        if fields.get("odometer") is None:
+            reasons.append("未识别到里程")
+        elif box_missing:
+            reasons.append("里程为整图兜底读取，建议复核")
+    return reasons
+
+
 def _windows(s: str, size: int = 17):
     return [s[i:i + size] for i in range(max(0, len(s) - size + 1))]
 
@@ -109,14 +177,17 @@ def _vin_candidates(up: str):
     """Extract VIN candidates anchored on the printed label or a standalone line.
 
     OCR often splits the VIN across lines (or an occluding overlay), so we also
-    try a serial-number reconstruction anchored on 出厂编号. Sliding windows over
-    body text are a last resort: they produce template phrases and part numbers.
+    try a serial-number reconstruction anchored on 出厂编号.
+
+    **没有 VIN 标签时，只认单独成行的 17 位串**。以前这里还会对整页拼接文本
+    滑窗取 17 位，仪表盘/检查表会把跨行数字字母拼成假 VIN（2026-11-27 的
+    O31/O32 案例：4816KM262VV20104B、25EEWMLL898918030），静默返回 200。
+    宁可漏读，不能编造。
     """
     scored: dict[str, float] = {}
     serial = SERIAL_RE.search(up)
     serial_no = serial.group(1) if serial else ""
     anchored_prefix = ""
-    found_label = False
 
     def add(value: str, priority: float):
         if _vin_shape(value):
@@ -129,7 +200,6 @@ def _vin_candidates(up: str):
         m = LABEL_RE.search(line)
         if not m:
             continue
-        found_label = True
         tail = _label_tail(line, m.end())
         anchored_prefix = anchored_prefix or tail[:16]
         for w in _windows(tail):
@@ -139,11 +209,6 @@ def _vin_candidates(up: str):
         joined = anchored_prefix[:9] + serial_no[-8:]
         if len(joined) == 17 and _vin_valid(joined):
             add(joined, 4.0)
-
-    if not found_label:
-        compact = re.sub(r"[^A-Z0-9]", "", up)
-        for w in _windows(compact):
-            add(w, 1.0)
 
     return [v for v, _ in sorted(scored.items(), key=lambda kv: -kv[1])]
 

@@ -103,6 +103,10 @@ for key in "${ENV_KEYS[@]}"; do
   [[ -n "$value" ]] && printf '%s=%s\n' "$key" "$value" >> "$STAGE/ENV.OVERRIDES"
 done
 
+# VIN 双读交叉验证：不进开发机 .env，但部署包显式带上，上线后自动生效。
+# 只做第二读一致性校验，不一致直接 422；不依赖 VLX（VLX 超时可能拖垮 P95）。
+printf 'VIN_SECOND_READ=1\n' >> "$STAGE/ENV.OVERRIDES"
+
 # 包内清单：解包后能核对版本、来源与文件列表
 {
   echo "package: $NAME"

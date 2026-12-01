@@ -13,6 +13,9 @@ services:
     environment:
       VISION_URL: http://vision:8016
       OCR_SERVICE_URL: http://ocr:8018
+      # VIN 双读校验（默认关；发布包 .env 置 1）。compose 显式透传，
+      # 否则 .env 里加了变量容器也收不到。
+      VIN_SECOND_READ: ${VIN_SECOND_READ:-0}
       KEV_URL: ${KEV_URL:-http://10.51.13.7:8008/v1/systemone}
       KEV_MODE: ${KEV_MODE:-fallback}
       VLX_URL: ${VLX_URL:-http://10.51.13.7:8013}

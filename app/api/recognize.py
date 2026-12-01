@@ -113,7 +113,7 @@ def _empty_data(scene: str) -> dict:
     if scene in ("filter_none", "filter_has"):
         return {"filter_state": None}
     if scene == "service_front":
-        return {"vin": None, "vin_partial": None}
+        return {"is_front": False}
     return {"signature": False, "stamp": False}
 
 

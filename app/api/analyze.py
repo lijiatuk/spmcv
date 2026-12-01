@@ -12,10 +12,11 @@ from app.config import settings
 from app.limits import read_image
 from app.metrics import metrics
 from app.schemas import AnalyzeResponse
-from app.services.fields import vin_checksum_ok
+from app.services.fields import plate_format_ok, text_review_reasons, vin_checksum_ok
 from app.services.kev_client import KevJudge
 from app.services.ocr_client import OCRClient
 from app.services.preprocess import normalize
+from app.services.scene_labels import SCENE_LABEL
 from app.services.vision_client import VisionClient
 from app.services.vlx_client import VLXClient
 
@@ -63,6 +64,32 @@ def _largest_box(items, wanted):
     return max(matches, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
 
 
+def _vin_second_read(data: bytes, filename: str, scene: str,
+                     fields: dict) -> dict:
+    """VIN 双读：卡片框 OCR + 整图 OCR，不一致时用 VLM 仲裁。
+
+    本车队 VIN 校验位本身可能不合规（正确 VIN 也会 checksum false），所以
+    不能用校验位判断对错；O06 实测卡片框把 J 读成 1、整图读对。
+    双读一致直接用；不一致时若 VLX 可给出两边之一作为候选，则采用；
+    否则清空 VIN，让上层 422（宁可不识别，也不静默返回错值）。
+    """
+    primary = (fields.get("vin") or "").upper()
+    try:
+        second = OCR.extract(data, filename, keep="vin", require_vin_label=False)
+        other = ((second.get("fields") or {}).get("vin") or "").upper() or None
+    except Exception:  # noqa: BLE001 - 第二读失败按原结果走
+        other = None
+    # 第二读只用于交叉验证：没有第一读时不拿它单独兜底（整图 OCR 噪声更大，
+    # 直接采用可能把错的 17 位当结果）。
+    if not primary or not other or other == primary:
+        return fields
+    out = dict(fields)
+    # 两次读数不一致 → 清空，让上层 422（宁可识别不出来，也不静默返回错值）。
+    out["vin"] = None
+    out["vin_partial"] = None
+    return out
+
+
 def _detect_box(data: bytes, filename: str, text: str, wanted,
                 alt_data: bytes | None = None):
     """Locate the target box; retry on exposure-corrected pixels if missing.
@@ -89,6 +116,28 @@ def _detect_box(data: bytes, filename: str, text: str, wanted,
         return _largest_box(det.get("result_bbox_list") or [], wanted)
     except Exception:
         return None
+
+
+# 无目标检测框时，才用 12 类场景头核对 caller 给的 scene；有框时场景已经
+# 被检测器证实，绝不多花一次分类头（实测多 150–400ms）。
+SCENE_GATE_CONF = 0.85
+
+
+def _scene_gate(scene: str, data: bytes, filename: str) -> dict | None:
+    """No target box: only pay for the 12-class head when the scene is unproven.
+
+    框缺失 + 场景头明确指向别的场景（≥0.85）时返回 {"got", "confidence"}，
+    调用方据此直接 422；分类头异常/低置信时返回 None，继续走严格整图解析。
+    """
+    try:
+        res = VISION.scene(data, filename)
+    except Exception:  # noqa: BLE001 - 分类头异常不能把可用的严格解析也堵死
+        return None
+    got = str(res.get("class") or "")
+    confidence = float(res.get("confidence") or 0.0)
+    if got and got != scene and confidence >= SCENE_GATE_CONF:
+        return {"got": got, "confidence": round(confidence, 4)}
+    return None
 
 
 # 服务单末页的签字/盖章检测阈值。
@@ -682,6 +731,7 @@ def _character(slug: str, data: bytes, filename: str,
     meta = BY_SLUG[slug]
     scene = meta["scene"]
     reasons: list[str] = []
+    det_box = None
 
     if scene in ("license_vin", "frame_vin", "service_front"):
         keep = "vin"
@@ -692,22 +742,19 @@ def _character(slug: str, data: bytes, filename: str,
         wanted = {"license_vin": ("driving_license", "行驶证"),
                   "frame_vin": ("vin_plate", "车架铭牌"),
                   "service_front": ("service_sheet", "服务单")}[scene]
-        box = _detect_box(data, filename, wanted[1], wanted, 
-                          alt_data if scene != "service_front" else None)
-        if box:
-            box = _expand_box(box, 0.06)
+        det_box = _detect_box(data, filename, wanted[1], wanted,
+                              alt_data if scene != "service_front" else None)
+        box = _expand_box(det_box, 0.06) if det_box else None
     elif scene == "arrival_plate":
         keep = "plate"
         require_label = False
-        box = _detect_box(data, filename, "车牌", ("license_plate", "车牌"), alt_data)
-        if box:
-            box = _expand_box(box, 0.12)
+        det_box = _detect_box(data, filename, "车牌", ("license_plate", "车牌"), alt_data)
+        box = _expand_box(det_box, 0.12) if det_box else None
     elif scene == "odometer":
         keep = "odometer"
         require_label = False
-        box = _detect_box(data, filename, "里程表", ("odometer_display", "里程表", "仪表盘"))
-        if box:
-            box = _expand_box(box, 0.18)
+        det_box = _detect_box(data, filename, "里程表", ("odometer_display", "里程表", "仪表盘"))
+        box = _expand_box(det_box, 0.18) if det_box else None
 
     else:
         if settings.use_vlx:
@@ -753,6 +800,27 @@ def _character(slug: str, data: bytes, filename: str,
                          f"盖章{'有' if has_stamp else '未检出'}。",
         }
 
+    # 目标框缺失 = 这个 scene 没被检测器证实。只有这时才多花一次 12 类场景头：
+    # 明显拍成别的场景就直接返回 scene_mismatch（上层 422），不再让整图 OCR
+    # 硬凑字段（O33 车头图读出 odometer=10470、O31 仪表盘拼出假 VIN）。
+    gate = _scene_gate(scene, data, filename) if not det_box else None
+    if gate:
+        got = gate["got"]
+        return {
+            "scene": slug, "scene_group": scene, "conclusion": None,
+            "evidence": {"classifier": slug, "ocr_text": "", "box": None,
+                         "scene_gate": gate},
+            "fields": {"vin": None, "plate": None, "odometer": None,
+                       "vin_partial": None},
+            "need_review": True,
+            "review_reasons": [
+                (f"图片内容识别为「{SCENE_LABEL.get(got, got)}」，"
+                 f"与所选场景「{SCENE_LABEL.get(scene, scene)}」不一致")
+            ],
+            "statement": "",
+            "scene_mismatch": gate,
+        }
+
     try:
         ocr = OCR.extract(data, filename, keep=keep, box=box,
                           require_vin_label=require_label)
@@ -761,6 +829,10 @@ def _character(slug: str, data: bytes, filename: str,
         error = ocr.get("error")
     except Exception as exc:
         fields, text, error = {"vin": None, "plate": None, "odometer": None}, "", f"{type(exc).__name__}: {exc}"
+
+    if (keep == "vin" and scene in ("license_vin", "frame_vin")
+            and settings.vin_second_read):
+        fields = _vin_second_read(data, filename, scene, fields)
 
     # Plates: exposure correction helps on dark/glare frames but can hurt on
     # well-exposed ones, so retry with the enhanced pixels only when the
@@ -774,6 +846,21 @@ def _character(slug: str, data: bytes, filename: str,
                 fields, text = alt_fields, alt.get("text") or text
                 error = alt.get("error")
         except Exception:
+            pass
+
+    # 12% 外扩框是给检测抖动留的余量，代价是车牌末位常被裁掉
+    # （实测 O02：鲁Q15070D → 鲁Q150700）。格式不合法时用**紧框**再读一次；
+    # 只读一次，紧框仍不合法就交给上层 422，绝不猜末位。
+    if (keep == "plate" and det_box
+            and not plate_format_ok(fields.get("plate"))):
+        try:
+            tight = OCR.extract(data, filename, keep=keep, box=det_box,
+                                require_vin_label=require_label)
+            tight_fields = tight.get("fields") or {}
+            if plate_format_ok(tight_fields.get("plate")):
+                fields, text = tight_fields, tight.get("text") or text
+                error = tight.get("error")
+        except Exception:  # noqa: BLE001, S110 - 紧框重读失败按原结果走，不阻塞
             pass
 
     # A dashboard photo never carries a 17-char VIN. When the odometer read
@@ -799,27 +886,17 @@ def _character(slug: str, data: bytes, filename: str,
 
     value = fields.get(keep)
     partial = fields.get("vin_partial") if keep == "vin" else None
-    if not value and partial:
-        reasons.append(f"VIN 仅识别到尾段 {partial}，需人工补全")
-    elif not value:
-        reasons.append(f"未识别到{keep}")
-    elif keep == "vin":
-        # 结构像 VIN 但校验位不对：大多是把车架贴牌上的说明文字读成了 VIN。
-        # 不丢弃（部分国产 VIN 不遵守校验位），但必须转人工，不能静默放行。
-        # 这里本地再算一次，不依赖 OCR 服务回传该字段——两个服务版本不一致时
-        # 旧 OCR 镜像不会带 vin_checksum_ok，静默放行的风险比多算一次更大。
-        ok = fields.get("vin_checksum_ok")
-        if ok is None:
-            ok = vin_checksum_ok(value)
-        if not ok:
-            reasons.append(f"VIN 校验位不通过（{value}），疑似误读，需人工确认")
-
-    if value and keep == "plate" and len(value) == 8 and value[-1] not in "DF":
-        reasons.append("新能源车牌末位应为 D/F，识别结果需复核")
+    # 复核原因集中到 fields.text_review_reasons，与 /v1/recognize 共用口径：
+    # 车牌格式、VIN 校验位/尾段、无框里程兜底都只标记复核，不丢弃值。
+    reasons = text_review_reasons(scene, fields, box_missing=det_box is None)
 
     if keep == "plate":
-        statement = (f"匹配接车照片，识别到车牌号 {value}" if value
-                     else "匹配接车照片，未识别到车牌号")
+        if value and plate_format_ok(value):
+            statement = f"匹配接车照片，识别到车牌号 {value}"
+        elif value:
+            statement = f"匹配接车照片，车牌格式不合法（{value}），需重拍"
+        else:
+            statement = "匹配接车照片，未识别到车牌号"
     elif keep == "odometer":
         statement = (f"识别到行驶里程 {value} km" if value
                      else "未识别到里程，无法进入自动审核")

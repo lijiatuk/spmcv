@@ -1,0 +1,68 @@
+{
+ "model_version": "v6.1.0",
+ "created_at": "2026-11-30T00:00:00+08:00",
+ "roles": {
+  "scene": "12 类场景分类",
+  "group": "3 类油液分组",
+  "action": "6 类动作",
+  "bin_axle": "桥 加油/放油",
+  "bin_tire": "轮胎 加油/放油",
+  "bin_filter": "滤芯 有/无",
+  "det": "18 类检测器"
+ },
+ "source_dir": "var/runs/v6latest_scene_full（scene 头，全量 3176 张重训） + models/v5.1.0（其余头）",
+ "files": {
+  "weights/action.pt": {
+   "sha256": "8908276221de0d87e4103860ad2c898df3bfc04a918a9c751a1106b3779932a3",
+   "bytes": 3198466
+  },
+  "weights/bin_axle.pt": {
+   "sha256": "1949d27b305dedddf9b5c57e7c1dbcb80886af6ddd706981607c541b3d976dd0",
+   "bytes": 3187330
+  },
+  "weights/bin_filter.pt": {
+   "sha256": "a08a0b2325276056f9cfb99c3c5b64697e515cab571a04fd8a07d6ba6b85106a",
+   "bytes": 3186754
+  },
+  "weights/bin_tire.pt": {
+   "sha256": "7ee00659c0532f9bff5eef9a7dad4391e2566c50da08c0eed7fa3ba54d06bc7d",
+   "bytes": 3186498
+  },
+  "weights/det.pt": {
+   "sha256": "fd7a5ebbdf20350e07fd6aed790c68b278eb6527684bf6e49dd356ed891d0a81",
+   "bytes": 19174938
+  },
+  "weights/group.pt": {
+   "sha256": "0819a3bb125d1d6fd6fa1909d1e10957b487a8a4a10ff480fe7eded389de72dc",
+   "bytes": 3189250
+  },
+  "weights/scene.pt": {
+   "sha256": "533d6e571a6ea9ed963bc63a48d59399ce2035bde0c74533736ca6f3d6638a9a",
+   "bytes": 3212738
+  }
+ },
+ "metrics": {
+  "scene": {
+   "top1": 0.966625,
+   "val_n": 3176,
+   "note": "5 折严格 OOF（最新口径 union3 3176 张）"
+  },
+  "scene_latest_batch": {
+   "top1": 0.94,
+   "val_n": 2400,
+   "note": "B3 2026-11-24 批次 2400 张 OOF，raw 产品标签"
+  },
+  "scene_latest_batch_cleaned": {
+   "top1": 0.964082,
+   "val_n": 2283
+  },
+  "baseline_v5_1_0": {
+   "top1": 0.88,
+   "val_n": 2400,
+   "note": "现网 v5.1.0 在同一 2400 张"
+  },
+  "delta_pt": 6.0,
+  "mcnemar_p": 0.0
+ },
+ "notes": "scene 头用 union3（最新口径）3176 张全量重训；det/action/group/bin_* 沿用 v5.1.0；候选，未自动激活；部署步骤见 docs/reports/v6_deploy_runbook_20261130.md"
+}

@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-16T16:34:30+08:00",
+  "updated_at": "2026-11-30T00:00:00+08:00",
   "versions": {
     "v5.0.0": {
       "status": "retired",
@@ -57,7 +57,7 @@
       "source_dir": "runs/"
     },
     "v5.1.0": {
-      "status": "active",
+      "status": "retired",
       "created_at": "2026-11-14T12:25:55+08:00",
       "n_files": 7,
       "metrics": {
@@ -76,6 +76,37 @@
         }
       },
       "notes": "scene 头用合并数据重训；group/action/bin_* 未重训，仍是 v5.0.0 的权重"
+    },
+    "v6.1.0": {
+      "status": "active",
+      "created_at": "2026-11-30T00:00:00+08:00",
+      "n_files": 7,
+      "metrics": {
+        "scene": {
+          "top1": 0.966625,
+          "val_n": 3176,
+          "note": "5 折严格 OOF（最新口径 union3 3176 张）"
+        },
+        "scene_latest_batch": {
+          "top1": 0.94,
+          "val_n": 2400,
+          "note": "B3 2026-11-24 批次 2400 张 OOF，raw 产品标签"
+        },
+        "scene_latest_batch_cleaned": {
+          "top1": 0.964082,
+          "val_n": 2283
+        },
+        "baseline_v5_1_0": {
+          "top1": 0.88,
+          "val_n": 2400,
+          "note": "现网 v5.1.0 在同一 2400 张"
+        },
+        "delta_pt": 6.0,
+        "mcnemar_p": 0.0
+      },
+      "manifest_sha256": "b752ceeae095faf9ff6e2821d64e8e3b29d598533872bac9e8698232ad8303ff",
+      "source_dir": "/Users/deepway/data/spmcv/var/runs/v6latest_scene_full",
+      "notes": "scene 头用 union3（最新口径）3176 张全量重训；det/action/group/bin_* 沿用 v5.1.0；候选，未自动激活；部署步骤见 docs/reports/v6_deploy_runbook_20261130.md"
     }
   }
 }

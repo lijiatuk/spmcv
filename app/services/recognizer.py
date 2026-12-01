@@ -23,6 +23,8 @@ from PIL import Image
 
 from app.api.analyze import VISION, _character, _service_sign_boxes
 from app.config import settings
+from app.services.fields import plate_format_ok
+from app.services.scene_labels import SCENE_LABEL
 
 # 场景 → (类别, 目标值)。油液/滤芯类的目标值由 12 类头直接给出。
 OIL_FILTER = {
@@ -39,21 +41,6 @@ TEXT_SCENES = ("arrival_plate", "license_vin", "frame_vin", "odometer", "service
 SIGN_SCENE = "service_sign"
 
 SCENES = tuple(OIL_FILTER) + TEXT_SCENES + (SIGN_SCENE,)
-
-SCENE_LABEL = {
-    "arrival_plate": "车头及车牌号",
-    "license_vin": "行驶证 VIN",
-    "frame_vin": "车架贴牌 VIN",
-    "odometer": "里程表",
-    "bridge_drain": "桥放油",
-    "bridge_fill": "桥加油",
-    "tire_drain": "轮胎放油",
-    "tire_fill": "轮胎加油",
-    "filter_none": "无滤芯",
-    "filter_has": "有滤芯",
-    "service_front": "服务单首页 VIN",
-    "service_sign": "服务单末页（签字+盖章）",
-}
 
 # 12 类头输出的 slug → 人类可读，用于「识别成别的场景」时的提示
 SLUG_LABEL = dict(SCENE_LABEL)
@@ -144,25 +131,54 @@ def _recognize_sign(data: bytes, filename: str, deadline: float) -> dict:
     return _fail("service_sign", "未检测到" + "、".join(missing), data)
 
 
+def _recognize_service_front(data: bytes, filename: str, deadline: float) -> dict:
+    """服务单首页：只判定“是不是首页”，不读 VIN。
+
+    现场服务单首页 VIN 是手写尾段（不是完整 17 位），业务也只需要判断
+    这张图是不是首页（用于四件套完整性），不需要具体 VIN。因此这里只跑
+    12 类场景头：service_front -> 200；service_sign（末页）或其它场景 -> 422。
+    不再调用 OCR，省 ~0.8s，也彻底避开手写识别歧义。
+    """
+    try:
+        res = VISION.scene(data, filename)
+    except Exception as exc:  # noqa: BLE001 - 下游异常按失败返回，不阻塞
+        return _fail("service_front", f"识别服务异常：{type(exc).__name__}",
+                     {"is_front": False})
+    got = str(res.get("class") or "")
+    if got == "service_front":
+        return _ok("service_front", {"is_front": True})
+    if got == "service_sign":
+        return _fail("service_front", "图片是服务单末页，不是首页",
+                     {"is_front": False})
+    label = SLUG_LABEL.get(got, got) or "未知"
+    return _fail("service_front", f"图片内容不是「服务单首页」（识别为「{label}」）",
+                 {"is_front": False})
+
+
 def _recognize_text(data: bytes, filename: str, scene: str, deadline: float) -> dict:
-    """车牌 / VIN / 里程 / 首页 VIN：检测框 + 裁图 OCR。"""
+    """车牌 / VIN / 里程：检测框 + 裁图 OCR。"""
     try:
         res = _character(scene, data, filename, None, deadline)
     except Exception as exc:  # noqa: BLE001
-        return _fail(scene, f"识别服务异常：{type(exc).__name__}", _text_data(scene, {}))
+        message = f"识别服务异常：{type(exc).__name__}"
+        return _fail(scene, message, _text_data(scene, {}))
 
     fields = res.get("fields") or {}
+    data = _text_data(scene, fields)
+
+    # _character 在无目标框时已经问过 12 类场景头：明显不是这个场景就直接 422。
+    # 这种失败只用场景原因，不再补「未识别到字段」——否则会误导现场去重拍。
+    if res.get("scene_mismatch"):
+        return _fail(scene, f"图片内容不是「{SCENE_LABEL[scene]}」，请核对 scene 或重拍", data)
 
     if scene == "arrival_plate":
         plate = fields.get("plate")
-        data = {"plate": plate}
-        if plate:
+        if plate and plate_format_ok(plate):
             return _ok(scene, data)
-        return _fail(scene, "未识别到车牌，请靠近或正对车头重拍", data)
+        return _fail(scene, "未识别到合法车牌，请靠近或正对车头重拍", data)
 
     if scene in ("license_vin", "frame_vin"):
         vin = fields.get("vin")
-        data = {"vin": vin}
         if vin:
             return _ok(scene, data)
         message = "未识别到 VIN，请对准证件/铭牌重拍"
@@ -171,18 +187,12 @@ def _recognize_text(data: bytes, filename: str, scene: str, deadline: float) -> 
         return _fail(scene, message, data)
 
     if scene == "odometer":
-        odometer = fields.get("odometer")
-        data = {"odometer": odometer}
-        if odometer is not None:
+        if fields.get("odometer") is not None:
             return _ok(scene, data)
         return _fail(scene, "未识别到里程，请对准仪表盘重拍", data)
 
-    # service_front
-    vin, partial = fields.get("vin"), fields.get("vin_partial")
-    data = {"vin": vin, "vin_partial": partial}
-    if vin or partial:
-        return _ok(scene, data)
-    return _fail(scene, "未识别到服务单首页 VIN，请对准首页重拍", data)
+    # service_front 已在上层单独处理（只判定首页，不读 VIN）
+    return _fail(scene, "未识别到目标字段，请重拍", data)
 
 
 def _text_data(scene: str, fields: dict) -> dict:
@@ -190,8 +200,6 @@ def _text_data(scene: str, fields: dict) -> dict:
         return {"plate": fields.get("plate")}
     if scene == "odometer":
         return {"odometer": fields.get("odometer")}
-    if scene == "service_front":
-        return {"vin": fields.get("vin"), "vin_partial": fields.get("vin_partial")}
     return {"vin": fields.get("vin")}
 
 
@@ -207,4 +215,6 @@ async def recognize(data: bytes, filename: str, scene: str,
         return await asyncio.to_thread(_recognize_oil, data, filename, scene)
     if scene == SIGN_SCENE:
         return await asyncio.to_thread(_recognize_sign, data, filename, deadline)
+    if scene == "service_front":
+        return await asyncio.to_thread(_recognize_service_front, data, filename, deadline)
     return await asyncio.to_thread(_recognize_text, data, filename, scene, deadline)

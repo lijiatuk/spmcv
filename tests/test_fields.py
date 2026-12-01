@@ -1,5 +1,10 @@
-from app.services.fields import parse_fields, parse_plate
-
+from app.services.fields import (
+    parse_fields,
+    parse_plate,
+    plate_format_ok,
+    text_review_reasons,
+    vin_checksum_from_fields,
+)
 
 FRAME_VIN_TEXT = """出厂编号 T3305296
 驱动电机型号 TZ310XS-LKM0825(2)
@@ -115,3 +120,84 @@ def test_vin_checksum_flags_junk_but_keeps_value():
     for text in real:
         fields = parse_fields(text, keep=("vin",))
         assert fields["vin_checksum_ok"] is True, text
+
+def test_plate_format_ok_accepts_7_and_new_energy_8():
+    assert plate_format_ok("鲁Q15070D")      # 8 位新能源，末位 D
+    assert plate_format_ok("晋D08906D")      # 8 位新能源，末位 D
+    assert plate_format_ok("皖H04565")       # 7 位普通车牌
+    # 末位 D 被 OCR 读成 0（O02 案例）：8 位但不是 D/F，判不合法
+    assert plate_format_ok("鲁Q150700") is False
+    assert plate_format_ok("鲁Q15070X") is False
+    assert plate_format_ok("鲁Q1507") is False
+    assert plate_format_ok("") is False
+    assert plate_format_ok(None) is False
+
+
+def test_cross_line_concatenated_vin_is_rejected():
+    # 每行都不到 17 位；旧实现会把整页拼接后滑窗，拼出 HLC3J2VE3TA603182
+    # 并静默返回 200（O31 仪表盘 / O32 检查表案例）。
+    text = """HLC3J
+2VE3T
+A60318
+2
+续航 311km 电压 618.2V
+"""
+    fields = parse_fields(text, keep=("vin",))
+    assert fields["vin"] is None
+    assert fields["vin_candidates"] == []
+
+
+def test_single_line_17_char_vin_is_kept_without_label():
+    fields = parse_fields("HLC3J2VE3TA603182", keep=("vin",))
+    assert fields["vin"] == "HLC3J2VE3TA603182"
+
+
+def test_label_tail_vin_is_kept():
+    fields = parse_fields("车辆识别代号：HLC3J2VE3TA603182", keep=("vin",),
+                          require_vin_label=True)
+    assert fields["vin"] == "HLC3J2VE3TA603182"
+
+
+def test_vin_checksum_from_fields_prefers_reported_flag():
+    assert vin_checksum_from_fields({"vin": None}) is False
+    assert vin_checksum_from_fields({"vin": "HLC3J2VF0TA605309"}) is True
+    assert vin_checksum_from_fields(
+        {"vin": "HLC3J2VF0TA605309", "vin_checksum_ok": False}) is False
+
+
+def test_review_reasons_plate():
+    assert text_review_reasons("arrival_plate", {"plate": None}) == ["未识别到车牌"]
+    bad = text_review_reasons("arrival_plate", {"plate": "鲁Q150700"})
+    assert bad == ["车牌格式不合法（鲁Q150700）"]
+    assert text_review_reasons("arrival_plate", {"plate": "鲁Q15070D"}) == []
+
+
+def test_review_reasons_vin():
+    vin = "HLC312VE3SA603066"  # 结构合法但 ISO 校验位不通过（O06 案例）
+    reasons = text_review_reasons("license_vin",
+                                  {"vin": vin, "vin_checksum_ok": False})
+    assert reasons == [f"VIN 校验位不通过（{vin}），疑似误读，需人工确认"]
+    # OCR 服务旧镜像不带旗标时，本地兜底再算一次
+    reasons = text_review_reasons("license_vin", {"vin": vin})
+    assert "校验位不通过" in reasons[0]
+    assert text_review_reasons("frame_vin", {"vin": "HLC3J2VF0TA605309"}) == []
+
+
+def test_review_reasons_vin_partial():
+    assert text_review_reasons(
+        "license_vin", {"vin": None, "vin_partial": "603182"}
+    ) == ["VIN 仅识别到尾段 603182"]
+    assert text_review_reasons(
+        "service_front", {"vin": None, "vin_partial": "603182"}
+    ) == ["VIN 仅识别到尾段 603182，需人工补全"]
+    assert text_review_reasons(
+        "license_vin", {"vin": None, "vin_partial": None}
+    ) == ["未识别到 VIN"]
+
+
+def test_review_reasons_odometer_no_box_fallback():
+    assert text_review_reasons("odometer", {"odometer": 12566}) == []
+    assert text_review_reasons(
+        "odometer", {"odometer": 12566}, box_missing=True
+    ) == ["里程为整图兜底读取，建议复核"]
+    assert text_review_reasons("odometer", {"odometer": None}) == ["未识别到里程"]

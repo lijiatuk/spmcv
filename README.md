@@ -5,7 +5,8 @@
 
 ## 当前产品状态（2026-11）
 
-- 当前运行版本 `v5.1.0`，场景模型 5 折按工单严格 OOF 为 **86.98% (1,136/1,306)**；新域 **82.21% (624/759)**。这反映当前目录标签的一致性，不等同于人工黄金集准确率或整单通过率。
+- 当前运行版本 `v5.1.0`（未变），场景模型 5 折按工单严格 OOF 为 **86.98% (1,136/1,306)**；新域 **82.21% (624/759)**。这反映当前目录标签的一致性，不等同于人工黄金集准确率或整单通过率。
+- **v6.1.0 + API 3.2 已上线**：按最新批次（2026-11-24）标签口径重建训练集（3,176 张），5 折严格 OOF **96.66%**；最新批次 2,400 张 OOF **94.00%**，同批原 v5.1.0 88.00%（+6.0pt，McNemar p≈0）。`models/v6.1.0` 已切为 current；v3.2.1 发布包待上传（修复 compose 未透传 `VIN_SECOND_READ` 的问题）。
 - API 融合默认关闭。当前辅助头与场景头版本未对齐；新的辅助头只作为候选训练，完成全部折外与整单验收前不激活。
 - 快速标注台按可见证据复核，支持 `other/uncertain`、证据/动作属性、备注、撤销、SQLite 审计和 CSV 导出。详细口径见 [`docs/labeling_guide_v1.md`](docs/labeling_guide_v1.md)。
 - 上线与日常迭代见 [`docs/上线方案.md`](docs/上线方案.md)；业务系统联调见 [`docs/SPM图片ai识别API文档.md`](docs/SPM图片ai识别API文档.md)；训练/验收/发布流程见 [`docs/model_lifecycle.md`](docs/model_lifecycle.md)，部署步骤见 [`deploy/README.md`](deploy/README.md)。
@@ -28,12 +29,17 @@ app/                        服务代码
   api/                       analyze / workorder / categories / check / health / viz
   services/                  客户端 + 业务 + 两个推理服务（8016 / 8018）
 
-data/                       数据（不进 git）
-  raw/recut/                产品最新给的 743 张（六桶划分的输入）
-  raw/legacy/               上一版的同一批图（留作对照）
-  external/                 规格 Excel + 内嵌样例图（第三方来源）
-  processed/v5/             537 张 + 5 折 + cls/ + heads/
-  splits/                   工单分组划分
+data/                       数据（不进 git；2026-12-01 已精简）
+  README.md                 数据目录规范（唯一说明）
+  raw/20261113_b1_743/      第1批 743 张（raw/recut 为兼容软链）
+  raw/20261113_b2_771/      第2批 771 张
+  raw/20261124_b3_2400/     第3批 2400 张（最新口径）
+  raw/_legacy_unique_15/    legacy 中不重复的 15 张（仅追溯）
+  external/                 规格 Excel + 12 张 spec
+  processed/20261112_det_144/       检测器标注集
+  processed/20261130_b3_det_auto/   B3 自动框标注（银标）
+  processed/20261130_v6_latest_3178/ 最新口径元数据（cls 已删，可重建）
+  evidence/                 异常案例/复测截图
 
 models/                     模型注册表（registry + current 软链 + 版本目录）
 docs/                       文档索引 + 对外接口 + 部署/训练 + 报告/归档（见 docs/README.md）
@@ -56,7 +62,7 @@ pip install -r requirements.txt
 ## 3. 数据
 
 - Excel：`data/external/SPM系统AI识别.xlsx`
-- 照片：`data/raw/data/raw/recut/`
+- 照片：`data/raw/20261113_b1_743/`（旧路径 `data/raw/recut/` 为兼容软链）
 - 规范：`data/README.md`
 
 ```bash
@@ -132,8 +138,8 @@ curl -X POST http://127.0.0.1:8017/v1/recognize \
 完整字段、错误码、URL 输入说明见 [`docs/SPM图片ai识别API文档.md`](docs/SPM图片ai识别API文档.md)；
 性能目标（32 并发 / 3s）与改造清单见 [`docs/reports/final_plan_20261120.md`](docs/reports/final_plan_20261120.md)。
 
-> **状态（2026-11-20 v3.0）**：`/v1/recognize` 已实现，本地端到端验证通过；
-> 打包部署见 [部署更新手册](docs/部署更新手册.md)。多张/阶段接口已从代码移除。
+> **状态（2026-12-01 v3.2.1）**：`/v1/recognize` 已上线 v3.2（service_front 只判首页、移除内部复核字段、VIN 双读）；v3.2.1 发布包修复 compose 环境变量透传，pytest 158 passed。
+> 部署步骤见 [v6 部署 runbook](docs/reports/v6_deploy_runbook_20261130.md)；历史流程见 [部署更新手册](docs/部署更新手册.md)。
 
 保留的运维接口：`/v1/meta`、`/healthz`、`/readyz`、`/metrics`、`/docs`。
 

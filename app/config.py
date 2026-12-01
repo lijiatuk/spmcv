@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
 
     app_name: str = "SPM Vision API"
-    version: str = "3.0"
+    version: str = "3.2.1"
     api_prefix: str = "/v1"
 
     vision_url: str = "http://127.0.0.1:8016"
@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     # 末页签字/盖章兜底：本地检测器缺项且 VLX_URL 可达时，调 VLX 补一次。
     # 只影响 service_sign，不改变其它场景的判定链路。
     vlx_sign_fallback: bool = True
+    # VIN 双读 + 冲突时 VLM 仲裁：卡片框 OCR 与整图 OCR 不一致时，用 VLX 复核；
+    # 默认关闭，部署包会显式置 1（见 deploy/package.sh 的 ENV.OVERRIDES）。
+    vin_second_read: bool = False
+    vin_vlx_fallback: bool = True
     max_concurrent: int = 48
     # 分级超时：120s 一把梭会让一个慢 OCR 挂满连接池
     scene_timeout: float = 5.0

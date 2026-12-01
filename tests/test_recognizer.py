@@ -63,21 +63,24 @@ def _patch_character(monkeypatch, fields):
 def test_plate_success_and_failure(monkeypatch):
     _patch_character(monkeypatch, {"plate": "晋D08906D"})
     out = run(R.recognize(b"x", "a.png", "arrival_plate"))
-    assert out["ok"] is True and out["data"] == {"plate": "晋D08906D"}
+    assert out["ok"] is True
+    assert out["data"] == {"plate": "晋D08906D"}
 
-    _patch_character(monkeypatch, {"plate": None})
+    # 末位 D 被读成 0（O02 案例）：格式不合法 → 422，不再静默返回 200
+    _patch_character(monkeypatch, {"plate": "晋D089060"})
     out = run(R.recognize(b"x", "a.png", "arrival_plate"))
     assert out["ok"] is False
-    assert out["data"] == {"plate": None}
-    assert "未识别到车牌" in out["message"]
+    assert out["data"] == {"plate": "晋D089060"}
+    assert "未识别到合法车牌" in out["message"]
 
 
-def test_vin_success_checksum_not_required(monkeypatch):
-    # 识别成功只看是否读到 VIN；校验位属于可信度问题，不在本接口做
-    _patch_character(monkeypatch, {"vin": "HLC3J2VE3TA603182", "vin_checksum_ok": False})
+def test_vin_success_checksum_failure_is_still_200(monkeypatch):
+    # 识别成功只看是否读到完整 VIN；校验位不通过不改变 200（本车队 VIN 本身可能不合校验）
+    _patch_character(monkeypatch, {"vin": "HLC312VE3SA603066",
+                                   "vin_checksum_ok": False})
     out = run(R.recognize(b"x", "a.png", "license_vin"))
     assert out["ok"] is True
-    assert out["data"] == {"vin": "HLC3J2VE3TA603182"}
+    assert out["data"] == {"vin": "HLC312VE3SA603066"}
 
 
 def test_vin_partial_only_is_failure(monkeypatch):
@@ -85,23 +88,53 @@ def test_vin_partial_only_is_failure(monkeypatch):
     out = run(R.recognize(b"x", "a.png", "frame_vin"))
     assert out["ok"] is False
     assert "尾段" in out["message"]
+    assert out["data"] == {"vin": None}
 
 
 def test_odometer(monkeypatch):
     _patch_character(monkeypatch, {"odometer": 182})
     out = run(R.recognize(b"x", "a.png", "odometer"))
-    assert out["ok"] is True and out["data"] == {"odometer": 182}
+    assert out["ok"] is True
+    assert out["data"] == {"odometer": 182}
 
     _patch_character(monkeypatch, {"odometer": None})
     out = run(R.recognize(b"x", "a.png", "odometer"))
     assert out["ok"] is False
+    assert out["data"] == {"odometer": None}
 
 
-def test_service_front_partial_is_ok(monkeypatch):
-    _patch_character(monkeypatch, {"vin": None, "vin_partial": "603182"})
+def test_service_front_only_checks_page(monkeypatch):
+    # 首页：只看页面判定，不读 VIN
+    monkeypatch.setattr(R, "VISION", FakeVision("service_front"))
     out = run(R.recognize(b"x", "a.png", "service_front"))
     assert out["ok"] is True
-    assert out["data"] == {"vin": None, "vin_partial": "603182"}
+    assert out["data"] == {"is_front": True}
+
+    # 末页：不是首页 → 422
+    monkeypatch.setattr(R, "VISION", FakeVision("service_sign"))
+    out = run(R.recognize(b"x", "a.png", "service_front"))
+    assert out["ok"] is False
+    assert out["data"] == {"is_front": False}
+    assert "末页" in out["message"]
+
+    # 其它场景：422
+    monkeypatch.setattr(R, "VISION", FakeVision("license_vin"))
+    out = run(R.recognize(b"x", "a.png", "service_front"))
+    assert out["ok"] is False
+    assert "不是「服务单首页」" in out["message"]
+
+
+def test_scene_mismatch_is_422(monkeypatch):
+    def fake_character(scene, data, filename, alt_data=None, deadline=None):
+        return {"scene": scene, "fields": {}, "need_review": True,
+                "review_reasons": [("图片内容识别为「车头及车牌号」，"
+                                    "与所选场景「里程表」不一致")],
+                "scene_mismatch": {"got": "arrival_plate", "confidence": 1.0}}
+    monkeypatch.setattr(R, "_character", fake_character)
+    out = run(R.recognize(b"x", "a.png", "odometer"))
+    assert out["ok"] is False
+    assert out["message"].startswith("图片内容不是「里程表」")
+    assert out["data"] == {"odometer": None}
 
 
 def _patch_sign(monkeypatch, labels):
