@@ -445,6 +445,7 @@ curl -X POST http://10.51.13.7:8020/v1/recognize \
 | --- | --- | --- |
 | `arrival_plate` | 车头车牌 | `plate` |
 | `license_vin` / `frame_vin` | 行驶证 / 车架 VIN | `vin` |
+| `vin` | 行驶证/车架 VIN 聚合 | `vin` / `doc_type` |
 | `odometer` | 里程表 | `odometer` |
 | `bridge_drain` / `bridge_fill` | 桥放油 / 加油 | `action` |
 | `tire_drain` / `tire_fill` | 轮胎放油 / 加油 | `action` |

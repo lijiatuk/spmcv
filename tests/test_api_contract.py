@@ -15,6 +15,7 @@ def test_meta_exposes_versioned_contract_and_limits():
     payload = response.json()
     assert payload["contract"]["api_version"] == "v1"
     assert payload["contract"]["taxonomy_version"] == "v1"
+    assert payload["contract"]["scene_count"] == 13
     assert payload["limits"]["max_image_mb"] > 0
     assert payload["model"]["configured_version"]
     assert payload["model"]["manifest_sha256"]
@@ -37,8 +38,8 @@ def test_scene_enum_endpoint():
     client = TestClient(create_app())
     payload = client.get("/v1/scenes").json()
     scenes = {row["scene"] for row in payload["scenes"]}
-    assert len(scenes) == 12
-    assert {"arrival_plate", "license_vin", "frame_vin", "odometer",
+    assert len(scenes) == 13
+    assert {"arrival_plate", "license_vin", "frame_vin", "vin", "odometer",
             "bridge_drain", "bridge_fill", "tire_drain", "tire_fill",
             "filter_none", "filter_has", "service_front", "service_sign"} == scenes
 
@@ -49,6 +50,19 @@ def test_recognize_rejects_bad_scene():
                     data={"scene": "not_a_scene"})
     assert r.status_code == 400
     assert "scene" in r.json()["message"]
+
+
+def test_expected_doc_type_is_vin_only_and_validated():
+    client = TestClient(create_app())
+    r = client.post("/v1/recognize", files={"image": ("a.jpg", b"x", "image/jpeg")},
+                    data={"scene": "license_vin", "expected_doc_type": "license"})
+    assert r.status_code == 400
+    assert "expected_doc_type" in r.json()["message"]
+
+    r = client.post("/v1/recognize", files={"image": ("a.jpg", b"x", "image/jpeg")},
+                    data={"scene": "vin", "expected_doc_type": "plate"})
+    assert r.status_code == 400
+    assert "expected_doc_type" in r.json()["message"]
 
 
 def test_recognize_requires_exactly_one_image_source():

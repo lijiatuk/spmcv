@@ -1,4 +1,4 @@
-"""12 场景识别判定（纯逻辑，模型全部 mock）。"""
+"""场景识别判定（纯逻辑，模型全部 mock）。"""
 from __future__ import annotations
 
 import asyncio
@@ -91,6 +91,43 @@ def test_vin_partial_only_is_failure(monkeypatch):
     assert out["data"] == {"vin": None}
 
 
+def test_vin_aggregated_license_success(monkeypatch):
+    _patch_character(monkeypatch, {"vin": "HLC3J2VF9TA606099",
+                                   "doc_type": "license",
+                                   "vin_checksum_ok": True})
+    out = run(R.recognize(b"x", "a.png", "vin"))
+    assert out["ok"] is True
+    assert out["data"] == {"vin": "HLC3J2VF9TA606099",
+                           "doc_type": "license",
+                           "vin_checksum_ok": True}
+
+
+def test_vin_aggregated_expected_type_mismatch(monkeypatch):
+    _patch_character(monkeypatch, {"vin": "HLC3J2VF9TA606099",
+                                   "doc_type": "license",
+                                   "vin_checksum_ok": True})
+    out = run(R.recognize(b"x", "a.png", "vin", expected_doc_type="frame"))
+    assert out["ok"] is False
+    assert "证件类型" in out["message"]
+    assert out["data"] == {"vin": None, "doc_type": None,
+                           "vin_checksum_ok": False}
+
+
+def test_vin_aggregated_missing_and_partial(monkeypatch):
+    _patch_character(monkeypatch, {"vin": None, "doc_type": None,
+                                   "vin_checksum_ok": False})
+    out = run(R.recognize(b"x", "a.png", "vin"))
+    assert out["ok"] is False
+    assert "行驶证或车架铭牌" in out["message"]
+
+    _patch_character(monkeypatch, {"vin": None, "vin_partial": "603182",
+                                   "doc_type": None,
+                                   "vin_checksum_ok": False})
+    out = run(R.recognize(b"x", "a.png", "vin"))
+    assert out["ok"] is False
+    assert "尾段" in out["message"]
+
+
 def test_odometer(monkeypatch):
     _patch_character(monkeypatch, {"odometer": 182})
     out = run(R.recognize(b"x", "a.png", "odometer"))
@@ -157,7 +194,8 @@ def test_sign_requires_both(monkeypatch):
 
 def test_unknown_scene_is_not_in_enum():
     assert "unknown" not in R.SCENES
-    assert len(R.SCENES) == 12
+    assert len(R.SCENES) == 13
+    assert "vin" in R.SCENES
 
 
 @pytest.mark.parametrize("scene", list(R.SCENES))

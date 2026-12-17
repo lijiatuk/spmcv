@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
 
     app_name: str = "SPM Vision API"
-    version: str = "3.2.2"
+    version: str = "3.3.0"
     api_prefix: str = "/v1"
 
     vision_url: str = "http://127.0.0.1:8016"

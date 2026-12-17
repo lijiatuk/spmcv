@@ -131,7 +131,7 @@ def text_review_reasons(scene: str, fields: dict, box_missing: bool = False) -> 
             reasons.append(f"车牌格式不合法（{plate}）")
         return reasons
 
-    if scene in ("license_vin", "frame_vin", "service_front"):
+    if scene in ("license_vin", "frame_vin", "vin", "service_front"):
         if not vin and partial:
             # 服务单首页经常只登记 VIN 后 6~8 位，补全需要人工对照证件。
             suffix = "，需人工补全" if scene == "service_front" else ""

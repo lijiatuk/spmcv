@@ -1,4 +1,4 @@
-"""12 个场景 slug → 中文名。
+"""场景 slug → 中文名。
 
 recognizer 依赖 analyze，analyze 的无框场景核对也要给现场看得懂的中文名，
 放在这里避免循环 import，也避免两处标签漂移。
@@ -9,6 +9,7 @@ SCENE_LABEL = {
     "arrival_plate": "车头及车牌号",
     "license_vin": "行驶证 VIN",
     "frame_vin": "车架贴牌 VIN",
+    "vin": "行驶证/车架 VIN",
     "odometer": "里程表",
     "bridge_drain": "桥放油",
     "bridge_fill": "桥加油",

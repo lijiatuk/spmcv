@@ -157,6 +157,124 @@ def test_vin_checksum_failure_is_need_review_not_failure(monkeypatch):
     assert "校验位不通过" in res["review_reasons"][0]
 
 
+def test_vin_aggregated_license_box_sets_doc_type(monkeypatch):
+    det = [10.0, 10.0, 500.0, 300.0]
+    vis = FakeVision(boxes=[_box("driving_license", det)])
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "车辆识别代号 HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["scene"] == "vin"
+    assert res["fields"]["doc_type"] == "license"
+    assert res["fields"]["vin"] == "HLC3J2VF9TA606099"
+    assert vis.scene_calls == 0
+    assert ocr.calls[0]["box"] == A._expand_box(det, 0.06)
+
+
+def test_vin_aggregated_frame_box_sets_doc_type(monkeypatch):
+    det = [10.0, 10.0, 500.0, 300.0]
+    vis = FakeVision(boxes=[_box("vin_plate", det)])
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "VIN HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["fields"]["doc_type"] == "frame"
+    assert vis.scene_calls == 0
+
+
+def test_vin_aggregated_no_box_uses_classifier_doc_type(monkeypatch):
+    vis = FakeVision(boxes=[], scene={"class": "license_vin",
+                                      "confidence": 0.99})
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "车辆识别代号 HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["fields"]["doc_type"] == "license"
+    assert ocr.calls[0]["box"] is None
+    assert vis.scene_calls == 1
+
+
+def test_vin_aggregated_no_box_rejects_other_scene(monkeypatch):
+    vis = FakeVision(boxes=[], scene={"class": "arrival_plate",
+                                      "confidence": 1.0})
+    ocr = FakeOCR([])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["scene_mismatch"] == {"got": "arrival_plate",
+                                     "confidence": 1.0}
+    assert res["fields"]["doc_type"] is None
+    assert ocr.calls == []
+
+
+def test_vin_aggregated_low_confidence_keeps_doc_type_unknown(monkeypatch):
+    vis = FakeVision(boxes=[], scene={"class": "license_vin",
+                                      "confidence": 0.60})
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "车辆识别代号 HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert "scene_mismatch" not in res
+    assert res["fields"]["doc_type"] is None
+    assert ocr.calls[0]["box"] is None
+
+
+def test_vin_aggregated_same_class_duplicate_uses_largest_box(monkeypatch):
+    small = [10.0, 10.0, 100.0, 100.0]
+    large = [0.0, 0.0, 300.0, 300.0]
+    vis = FakeVision(boxes=[
+        _box("driving_license", small),
+        _box("driving_license", large),
+    ])
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "车辆识别代号 HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["fields"]["doc_type"] == "license"
+    assert ocr.calls[0]["box"] == A._expand_box(large, 0.06)
+
+
+def test_vin_aggregated_two_classes_picks_higher_score(monkeypatch):
+    license_box = [10.0, 10.0, 300.0, 300.0]
+    frame_box = [0.0, 0.0, 500.0, 500.0]
+    vis = FakeVision(boxes=[
+        {"label": "driving_license", "score": 0.95, "box": license_box},
+        {"label": "vin_plate", "score": 0.80, "box": frame_box},
+    ])
+    ocr = FakeOCR([{"fields": {"vin": "HLC3J2VF9TA606099",
+                              "vin_checksum_ok": True},
+                    "text": "车辆识别代号 HLC3J2VF9TA606099"}])
+    monkeypatch.setattr(A, "VISION", vis)
+    monkeypatch.setattr(A, "OCR", ocr)
+
+    res = A._character("vin", PNG, "a.jpg")
+
+    assert res["fields"]["doc_type"] == "license"
+    assert ocr.calls[0]["box"] == A._expand_box(license_box, 0.06)
+
+
 def test_service_front_partial_marks_review(monkeypatch):
     vis = FakeVision(boxes=[_box("service_sheet", [10, 10, 700, 900])])
     ocr = FakeOCR([{"fields": {"vin": None, "vin_partial": "SA60306"},

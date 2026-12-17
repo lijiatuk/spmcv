@@ -51,6 +51,27 @@ def test_failure_is_422(monkeypatch):
     assert body["data"] == {"plate": None}
 
 
+def test_expected_doc_type_is_forwarded_for_vin(monkeypatch):
+    async def _recognize(payload, filename, scene_arg, budget=None,
+                         expected_doc_type=None):
+        assert scene_arg == "vin"
+        assert expected_doc_type == "license"
+        return {
+            "ok": True,
+            "scene": "vin",
+            "message": "识别成功",
+            "data": {"vin": "HLC3J2VF9TA606099", "doc_type": "license",
+                     "vin_checksum_ok": True},
+        }
+
+    monkeypatch.setattr(api, "recognize", _recognize)
+    r = _client().post("/v1/recognize",
+                       files={"image": ("a.png", PNG, "image/png")},
+                       data={"scene": "vin", "expected_doc_type": "license"})
+    assert r.status_code == 200
+    assert r.json()["data"]["doc_type"] == "license"
+
+
 def test_bad_image_bytes_are_400(monkeypatch):
     monkeypatch.setattr(api, "recognize", _fake(True))
     r = _client().post("/v1/recognize",

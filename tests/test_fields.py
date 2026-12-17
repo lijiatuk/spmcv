@@ -181,6 +181,9 @@ def test_review_reasons_vin():
     reasons = text_review_reasons("license_vin", {"vin": vin})
     assert "校验位不通过" in reasons[0]
     assert text_review_reasons("frame_vin", {"vin": "HLC3J2VF0TA605309"}) == []
+    assert text_review_reasons("vin", {"vin": "HLC3J2VF0TA605309"}) == []
+    assert text_review_reasons("vin", {"vin": vin}) == [
+        f"VIN 校验位不通过（{vin}），疑似误读，需人工确认"]
 
 
 def test_review_reasons_vin_partial():

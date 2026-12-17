@@ -19,7 +19,7 @@
 
 ```
 web/                        前端（独立目录，与 app 同级，可直接换框架）
-  console.html/css/js       控制台：识别测试（单张 + 12 场景）
+  console.html/css/js       控制台：识别测试（单张 + 13 场景）
   sso.js                    统一登录接入（默认关闭）
   simple.html               极简单页（内部排查用）
 
@@ -114,7 +114,7 @@ MAX_CONCURRENT=4 \
 
 ## 6. API
 
-**对外只有一个接口：单张图 + 12 个场景参数。**
+**对外只有一个接口：单张图 + 13 个场景参数（12 个基础场景 + `vin` 聚合）。**
 
 ```bash
 curl -X POST http://127.0.0.1:8017/v1/recognize \
@@ -131,14 +131,14 @@ curl -X POST http://127.0.0.1:8017/v1/recognize \
 响应只有 `scene` / `message` / `data`，`data` 按场景给字段（车牌、VIN、里程、动作、签字盖章）。
 **只做识别，不传工单值、不做工单比对。**
 
-12 个场景：`arrival_plate`、`license_vin`、`frame_vin`、`odometer`、
+13 个场景：`arrival_plate`、`license_vin`、`frame_vin`、`vin`、`odometer`、
 `bridge_drain`、`bridge_fill`、`tire_drain`、`tire_fill`、
 `filter_none`、`filter_has`、`service_front`、`service_sign`。
 
 完整字段、错误码、URL 输入说明见 [`docs/SPM图片ai识别API文档.md`](docs/SPM图片ai识别API文档.md)；
 性能目标（32 并发 / 3s）与改造清单见 [`docs/reports/final_plan_20261120.md`](docs/reports/final_plan_20261120.md)。
 
-> **状态（2026-12-16 v3.2.2）**：`/v1/recognize` 保持 v3.2 契约；v3.2.2 新增 `spm.recognize` 业务日志（scene/status/耗时/rid/图片 URL 或文件名+SHA256/识别结果），并支持 `X-Request-Id`、`X-Image-Url`/`X-Photo-Url` 请求头。pytest 158 passed。
+> **状态（2026-12-17 v3.3.0）**：`/v1/recognize` 新增 `scene=vin` 聚合（行驶证/车架贴牌任一），返回 `vin`/`doc_type`，可选 `expected_doc_type`；旧 `license_vin`/`frame_vin` 保持兼容。pytest 168 passed。
 > 部署步骤见 [v6 部署 runbook](docs/reports/v6_deploy_runbook_20261130.md)；历史流程见 [部署更新手册](docs/部署更新手册.md)。
 
 保留的运维接口：`/v1/meta`、`/healthz`、`/readyz`、`/metrics`、`/docs`。

@@ -64,6 +64,38 @@ def _largest_box(items, wanted):
     return max(matches, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
 
 
+VIN_SCENES = ("license_vin", "frame_vin")
+VIN_LABELS = ("driving_license", "vin_plate")
+DOC_TYPE = {"driving_license": "license", "vin_plate": "frame"}
+SCENE_DOC_TYPE = {"license_vin": "license", "frame_vin": "frame"}
+
+
+def _best_box_labeled(items, wanted):
+    """Pick one box per allowed label, then the highest-score label.
+
+    Within a label we keep the largest box (the existing per-scene behaviour);
+    across labels we use score, so a stray second-class box cannot win just by
+    being larger. Returns ``(box, label, score)`` or ``None``.
+    """
+    per_label = {}
+    for b in items or []:
+        label = str(b.get("label") or "")
+        if label not in wanted:
+            continue
+        xy = _box_xyxy(b)
+        if not xy:
+            continue
+        area = (xy[2] - xy[0]) * (xy[3] - xy[1])
+        score = float(b.get("score") or 0.0)
+        prev = per_label.get(label)
+        if prev is None or area > prev[0]:
+            per_label[label] = (area, xy, label, score)
+    if not per_label:
+        return None
+    _, xy, label, score = max(per_label.values(), key=lambda x: (x[3], x[0]))
+    return xy, label, score
+
+
 def _vin_second_read(data: bytes, filename: str, scene: str,
                      fields: dict) -> dict:
     """VIN 双读：卡片框 OCR + 整图 OCR，不一致时用 VLM 仲裁。
@@ -118,6 +150,26 @@ def _detect_box(data: bytes, filename: str, text: str, wanted,
         return None
 
 
+def _detect_box_labeled(data: bytes, filename: str, text: str, wanted,
+                        alt_data: bytes | None = None):
+    """Like ``_detect_box`` but keeps the detector label for doc_type."""
+    for source in ((data, alt_data) if alt_data else (data,)):
+        try:
+            det = VISION.detect(source, filename, text)
+            found = _best_box_labeled(det.get("boxes") or [], wanted)
+            if found:
+                return found
+        except Exception:
+            pass
+    if not settings.use_vlx or not settings.vlx_url:
+        return None
+    try:
+        det = VLX.detect(data, filename, text)
+        return _best_box_labeled(det.get("result_bbox_list") or [], wanted)
+    except Exception:
+        return None
+
+
 # 无目标检测框时，才用 12 类场景头核对 caller 给的 scene；有框时场景已经
 # 被检测器证实，绝不多花一次分类头（实测多 150–400ms）。
 SCENE_GATE_CONF = 0.85
@@ -138,6 +190,26 @@ def _scene_gate(scene: str, data: bytes, filename: str) -> dict | None:
     if got and got != scene and confidence >= SCENE_GATE_CONF:
         return {"got": got, "confidence": round(confidence, 4)}
     return None
+
+
+def _scene_gate_vin(data: bytes, filename: str):
+    """No box for scene=vin: allow either VIN document, reject anything else.
+
+    Returns ``(mismatch, doc_type)``. ``mismatch`` is the old gate payload for
+    a clearly different scene; ``doc_type`` is filled when the 12-class head
+    confirms one of the two accepted document types.
+    """
+    try:
+        res = VISION.scene(data, filename)
+    except Exception:  # noqa: BLE001 - classifier failure must not block strict OCR
+        return None, None
+    got = str(res.get("class") or "")
+    confidence = float(res.get("confidence") or 0.0)
+    if confidence < SCENE_GATE_CONF or not got:
+        return None, None
+    if got in VIN_SCENES:
+        return None, SCENE_DOC_TYPE[got]
+    return {"got": got, "confidence": round(confidence, 4)}, None
 
 
 # 服务单末页的签字/盖章检测阈值。
@@ -299,6 +371,7 @@ DET_SLUG = [
 # Scene-level pseudo slugs used only when the detector rescues a low-confidence scene.
 # They are not dataset folders; _oil_or_filter handles them without a classifier action.
 BY_SLUG.update({
+    "vin": {"slug": "vin", "scene": "vin", "group": "vin_doc"},
     "axle_oil": {"slug": "axle_oil", "scene": "axle_oil", "group": "axle_oil"},
     "tire_oil": {"slug": "tire_oil", "scene": "tire_oil", "group": "tire_oil"},
     "filter": {"slug": "filter", "scene": "filter", "group": "filter"},
@@ -732,8 +805,18 @@ def _character(slug: str, data: bytes, filename: str,
     scene = meta["scene"]
     reasons: list[str] = []
     det_box = None
+    doc_type = None
+    gate_doc_type = None
 
-    if scene in ("license_vin", "frame_vin", "service_front"):
+    if scene == "vin":
+        keep = "vin"
+        require_label = False
+        found = _detect_box_labeled(data, filename, "VIN", VIN_LABELS, alt_data)
+        if found:
+            det_box, det_label, _ = found
+            doc_type = DOC_TYPE.get(det_label)
+        box = _expand_box(det_box, 0.06) if det_box else None
+    elif scene in ("license_vin", "frame_vin", "service_front"):
         keep = "vin"
         require_label = scene == "service_front"
         # 先裁到证件/铭牌/服务单再 OCR。
@@ -803,7 +886,12 @@ def _character(slug: str, data: bytes, filename: str,
     # 目标框缺失 = 这个 scene 没被检测器证实。只有这时才多花一次 12 类场景头：
     # 明显拍成别的场景就直接返回 scene_mismatch（上层 422），不再让整图 OCR
     # 硬凑字段（O33 车头图读出 odometer=10470、O31 仪表盘拼出假 VIN）。
-    gate = _scene_gate(scene, data, filename) if not det_box else None
+    if det_box:
+        gate = None
+    elif scene == "vin":
+        gate, gate_doc_type = _scene_gate_vin(data, filename)
+    else:
+        gate = _scene_gate(scene, data, filename)
     if gate:
         got = gate["got"]
         return {
@@ -811,7 +899,7 @@ def _character(slug: str, data: bytes, filename: str,
             "evidence": {"classifier": slug, "ocr_text": "", "box": None,
                          "scene_gate": gate},
             "fields": {"vin": None, "plate": None, "odometer": None,
-                       "vin_partial": None},
+                       "vin_partial": None, "doc_type": None},
             "need_review": True,
             "review_reasons": [
                 (f"图片内容识别为「{SCENE_LABEL.get(got, got)}」，"
@@ -830,7 +918,10 @@ def _character(slug: str, data: bytes, filename: str,
     except Exception as exc:
         fields, text, error = {"vin": None, "plate": None, "odometer": None}, "", f"{type(exc).__name__}: {exc}"
 
-    if (keep == "vin" and scene in ("license_vin", "frame_vin")
+    if scene == "vin":
+        fields["doc_type"] = doc_type or gate_doc_type
+
+    if (keep == "vin" and scene in ("license_vin", "frame_vin", "vin")
             and settings.vin_second_read):
         fields = _vin_second_read(data, filename, scene, fields)
 
@@ -903,7 +994,9 @@ def _character(slug: str, data: bytes, filename: str,
     elif value:
         statement = f"识别到 VIN：{value}"
     elif partial:
-        statement = f"仅识别到 VIN 尾段 {partial}，服务单未记录完整 VIN"
+        statement = (f"仅识别到 VIN 尾段 {partial}，请重拍完整 VIN"
+                     if scene == "vin"
+                     else f"仅识别到 VIN 尾段 {partial}，服务单未记录完整 VIN")
     else:
         statement = "未识别到 VIN，无法进入自动审核"
 

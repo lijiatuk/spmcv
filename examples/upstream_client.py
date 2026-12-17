@@ -17,7 +17,7 @@ from pathlib import Path
 
 import httpx
 
-SCENES = ("arrival_plate", "license_vin", "frame_vin", "odometer",
+SCENES = ("arrival_plate", "license_vin", "frame_vin", "vin", "odometer",
           "bridge_drain", "bridge_fill", "tire_drain", "tire_fill",
           "filter_none", "filter_has", "service_front", "service_sign")
 

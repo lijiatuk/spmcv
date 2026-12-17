@@ -1,4 +1,4 @@
-"""单张 / 12 场景识别。
+"""单张 / 12 基础场景 + vin 聚合场景识别。
 
 对外只有一个判定：这张图能不能按给定 `scene` 识别出目标内容。
 
@@ -36,7 +36,8 @@ OIL_FILTER = {
     "filter_has": ("filter", "has"),
 }
 
-TEXT_SCENES = ("arrival_plate", "license_vin", "frame_vin", "odometer", "service_front")
+TEXT_SCENES = ("arrival_plate", "license_vin", "frame_vin", "vin",
+               "odometer", "service_front")
 
 SIGN_SCENE = "service_sign"
 
@@ -155,7 +156,8 @@ def _recognize_service_front(data: bytes, filename: str, deadline: float) -> dic
                  {"is_front": False})
 
 
-def _recognize_text(data: bytes, filename: str, scene: str, deadline: float) -> dict:
+def _recognize_text(data: bytes, filename: str, scene: str, deadline: float,
+                    expected_doc_type: str | None = None) -> dict:
     """车牌 / VIN / 里程：检测框 + 裁图 OCR。"""
     try:
         res = _character(scene, data, filename, None, deadline)
@@ -177,11 +179,20 @@ def _recognize_text(data: bytes, filename: str, scene: str, deadline: float) -> 
             return _ok(scene, data)
         return _fail(scene, "未识别到合法车牌，请靠近或正对车头重拍", data)
 
-    if scene in ("license_vin", "frame_vin"):
+    if scene in ("license_vin", "frame_vin", "vin"):
         vin = fields.get("vin")
         if vin:
+            if scene == "vin" and expected_doc_type:
+                got = fields.get("doc_type")
+                if got != expected_doc_type:
+                    return _fail(
+                        scene,
+                        f"图片证件类型为「{_doc_type_label(got)}」，不是期望的「{_doc_type_label(expected_doc_type)}」",
+                        _text_data(scene, {}),
+                    )
             return _ok(scene, data)
-        message = "未识别到 VIN，请对准证件/铭牌重拍"
+        message = ("未识别到 VIN，请对准行驶证或车架铭牌重拍"
+                   if scene == "vin" else "未识别到 VIN，请对准证件/铭牌重拍")
         if fields.get("vin_partial"):
             message = f"仅识别到尾段 {fields['vin_partial']}，请重拍完整 VIN"
         return _fail(scene, message, data)
@@ -200,11 +211,20 @@ def _text_data(scene: str, fields: dict) -> dict:
         return {"plate": fields.get("plate")}
     if scene == "odometer":
         return {"odometer": fields.get("odometer")}
+    if scene == "vin":
+        return {"vin": fields.get("vin"),
+                "doc_type": fields.get("doc_type"),
+                "vin_checksum_ok": bool(fields.get("vin_checksum_ok"))}
     return {"vin": fields.get("vin")}
 
 
+def _doc_type_label(value: str | None) -> str:
+    return {"license": "行驶证", "frame": "车架贴牌"}.get(value or "", "未知")
+
+
 async def recognize(data: bytes, filename: str, scene: str,
-                    budget_s: float | None = None) -> dict:
+                    budget_s: float | None = None,
+                    expected_doc_type: str | None = None) -> dict:
     """识别入口。返回 {ok, scene, message, data}；不抛业务异常。"""
     budget = float(budget_s if budget_s is not None else settings.request_deadline_s)
     deadline = time.monotonic() + max(0.5, budget)
@@ -217,4 +237,5 @@ async def recognize(data: bytes, filename: str, scene: str,
         return await asyncio.to_thread(_recognize_sign, data, filename, deadline)
     if scene == "service_front":
         return await asyncio.to_thread(_recognize_service_front, data, filename, deadline)
-    return await asyncio.to_thread(_recognize_text, data, filename, scene, deadline)
+    return await asyncio.to_thread(_recognize_text, data, filename, scene,
+                                   deadline, expected_doc_type)

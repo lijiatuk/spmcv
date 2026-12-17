@@ -58,16 +58,16 @@ def main() -> int:
     contract = meta.get("contract") or {}
     check("api_version 存在", bool(contract.get("api_version")))
     check("单张契约 single_image", contract.get("single_image") is True)
-    check("场景数 12", contract.get("scene_count") == 12)
+    check("场景数 13", contract.get("scene_count") == 13)
     check("响应字段 scene/message/data",
           contract.get("response_fields") == ["scene", "message", "data"])
 
     print("\n[接口枚举]")
     scenes = client.get("/v1/scenes").json()
     names = {row["scene"] for row in scenes.get("scenes", [])}
-    check("12 个 scene", len(names) == 12, str(len(names)))
-    check("包含 arrival_plate 与 service_sign",
-          {"arrival_plate", "service_sign"} <= names)
+    check("13 个 scene", len(names) == 13, str(len(names)))
+    check("包含 arrival_plate、service_sign 与 vin",
+          {"arrival_plate", "service_sign", "vin"} <= names)
 
     print("\n[正常调用]")
     r = client.post("/v1/recognize",

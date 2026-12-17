@@ -6,6 +6,7 @@
     arrival_plate: { label: "车头及车牌号", fields: "plate 车牌" },
     license_vin: { label: "行驶证 VIN", fields: "vin" },
     frame_vin: { label: "车架贴牌 VIN", fields: "vin" },
+    vin: { label: "行驶证/车架 VIN（聚合）", fields: "vin / doc_type" },
     odometer: { label: "里程表", fields: "odometer 里程" },
     bridge_drain: { label: "桥放油", fields: "action = drain" },
     bridge_fill: { label: "桥加油", fields: "action = fill" },

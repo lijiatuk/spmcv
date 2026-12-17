@@ -269,6 +269,7 @@
   /* ---------- 错误样本工作台 ---------- */
   const SCENE = {
     arrival_plate: "车牌", license_vin: "行驶证", frame_vin: "车架 VIN",
+    vin: "VIN 聚合",
     odometer: "里程表", bridge_drain: "桥放油", bridge_fill: "桥加油",
     tire_drain: "轮胎放油", tire_fill: "轮胎加油",
     filter_none: "无滤芯", filter_has: "有滤芯",

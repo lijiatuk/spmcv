@@ -1,4 +1,4 @@
-"""对外唯一接口：单张图片 + 12 个场景之一。
+"""对外唯一接口：单张图片 + 13 个场景之一（含 vin 聚合）。
 
     POST /v1/recognize
 
@@ -77,17 +77,27 @@ def _error(status: int, scene: str, message: str, data: dict | None = None) -> J
 async def recognize_one(
     request: Request,
     scene: str = Form(""),
+    expected_doc_type: str = Form(""),
     image: UploadFile | None = File(None),
     image_url: str = Form(""),
 ):
     """识别一张图片属于哪个细分场景、并返回解析后的字段。
 
-    `scene` 12 选 1；`image` 与 `image_url` 二选一。
+    `scene` 13 选 1（12 个基础场景 + `vin` 聚合）；`image` 与 `image_url` 二选一。
     """
     scene = (scene or "").strip()
     if scene not in SCENES:
         return _error(400, scene or "unknown",
                       f"scene 必须是以下之一：{', '.join(SCENES)}")
+
+    expected_raw = (expected_doc_type or "").strip().lower()
+    if expected_raw and scene != "vin":
+        return _error(400, scene, "expected_doc_type 只与 scene=vin 一起使用")
+    expected = {"license": "license", "frame": "frame",
+                "license_vin": "license", "frame_vin": "frame"}.get(expected_raw)
+    if expected_raw and not expected:
+        return _error(400, scene,
+                      "expected_doc_type 必须是 license 或 frame")
 
     if image is None and not image_url.strip():
         return _error(400, scene, "必须提供 image 或 image_url")
@@ -136,8 +146,11 @@ async def recognize_one(
 
         budget = max(0.3, remaining - 0.2)
         try:
-            result = await asyncio.wait_for(recognize(data, filename, scene, budget),
-                                            timeout=max(0.5, remaining))
+            call = (recognize(data, filename, scene, budget,
+                              expected_doc_type=expected)
+                    if expected
+                    else recognize(data, filename, scene, budget))
+            result = await asyncio.wait_for(call, timeout=max(0.5, remaining))
         except asyncio.TimeoutError:
             metrics.end((time.time() - started) * 1000, error=True)
             message = f"识别超时（>{deadline_s:.0f}s），请重拍或重试"
@@ -175,6 +188,8 @@ def _empty_data(scene: str) -> dict:
         return {"plate": None}
     if scene in ("license_vin", "frame_vin"):
         return {"vin": None}
+    if scene == "vin":
+        return {"vin": None, "doc_type": None, "vin_checksum_ok": False}
     if scene == "odometer":
         return {"odometer": None}
     if scene in ("bridge_drain", "bridge_fill", "tire_drain", "tire_fill"):
@@ -188,5 +203,5 @@ def _empty_data(scene: str) -> dict:
 
 @router.get("/scenes")
 async def list_scenes():
-    """12 个场景的枚举与中文名（给控制台和上层做下拉用）。"""
+    """场景枚举与中文名（给控制台和上层做下拉用）。"""
     return {"scenes": [{"scene": s, "label": SCENE_LABEL[s]} for s in SCENES]}

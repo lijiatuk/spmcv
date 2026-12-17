@@ -21,6 +21,7 @@ from fastapi.responses import PlainTextResponse
 from app.config import BASE_DIR, settings
 from app.metrics import metrics
 from app.services.kev_client import KevJudge
+from app.services.scene_labels import SCENE_LABEL
 
 router = APIRouter(tags=["ops"])
 KEV = KevJudge()
@@ -76,7 +77,7 @@ def meta():
             "taxonomy_version": "v1",
             # 对外只有单张识别：HTTP 200 = 识别成功，422 = 不成功
             "single_image": True,
-            "scene_count": 12,
+            "scene_count": len(SCENE_LABEL),
             "response_fields": ["scene", "message", "data"],
             "auxiliary_fusion_enabled": settings.enable_fusion,
         },

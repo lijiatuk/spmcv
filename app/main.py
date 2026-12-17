@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
     app.include_router(sso.router)
     app.include_router(viz.router)
     app.include_router(train.router)
-    # 对外唯一业务接口：单张图 + 12 个场景
+    # 对外唯一业务接口：单张图 + 13 个场景（含 vin 聚合）
     app.include_router(recognize.router, prefix=settings.api_prefix)
     # /v1/analyze 只给控制台和内部排查用，不对外承诺契约
     app.include_router(analyze.router, prefix=settings.api_prefix)
