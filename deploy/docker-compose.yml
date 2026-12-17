@@ -28,6 +28,7 @@ services:
       # 单图分析硬超时。容器/跨网调用比裸机慢，先给 5s；
       # 在 L20 上用 bench_api --max-p95-ms 实测后再收紧。
       REQUEST_DEADLINE_S: ${REQUEST_DEADLINE_S:-5}
+      SPM_LOG_LEVEL: ${SPM_LOG_LEVEL:-INFO}
       # 接口准入：并发满了快速 429，不排队到超时
       MAX_CONCURRENT: ${MAX_CONCURRENT:-48}
       ADMISSION_WAIT_S: ${ADMISSION_WAIT_S:-1}

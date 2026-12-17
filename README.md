@@ -138,7 +138,7 @@ curl -X POST http://127.0.0.1:8017/v1/recognize \
 完整字段、错误码、URL 输入说明见 [`docs/SPM图片ai识别API文档.md`](docs/SPM图片ai识别API文档.md)；
 性能目标（32 并发 / 3s）与改造清单见 [`docs/reports/final_plan_20261120.md`](docs/reports/final_plan_20261120.md)。
 
-> **状态（2026-12-01 v3.2.1）**：`/v1/recognize` 已上线 v3.2（service_front 只判首页、移除内部复核字段、VIN 双读）；v3.2.1 发布包修复 compose 环境变量透传，pytest 158 passed。
+> **状态（2026-12-16 v3.2.2）**：`/v1/recognize` 保持 v3.2 契约；v3.2.2 新增 `spm.recognize` 业务日志（scene/status/耗时/rid/图片 URL 或文件名+SHA256/识别结果），并支持 `X-Request-Id`、`X-Image-Url`/`X-Photo-Url` 请求头。pytest 158 passed。
 > 部署步骤见 [v6 部署 runbook](docs/reports/v6_deploy_runbook_20261130.md)；历史流程见 [部署更新手册](docs/部署更新手册.md)。
 
 保留的运维接口：`/v1/meta`、`/healthz`、`/readyz`、`/metrics`、`/docs`。

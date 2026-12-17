@@ -96,10 +96,11 @@ else
 fi
 
 # 部署调优项：解包后由 update.sh 合并进服务器 .env（不覆盖 GPU_ID / SSO 等本机配置）
-ENV_KEYS=(MAX_CONCURRENT RATE_LIMIT_PER_MIN ADMISSION_WAIT_S REQUEST_DEADLINE_S OCR_BUDGET_S OCR_PLATE_RETRY_S)
+ENV_KEYS=(MAX_CONCURRENT RATE_LIMIT_PER_MIN ADMISSION_WAIT_S REQUEST_DEADLINE_S OCR_BUDGET_S OCR_PLATE_RETRY_S SPM_LOG_LEVEL)
 : > "$STAGE/ENV.OVERRIDES"
 for key in "${ENV_KEYS[@]}"; do
-  value=$(grep -E "^${key}=" .env 2>/dev/null | tail -1 | cut -d= -f2-)
+  # 允许 .env 没有某个可选 key；否则 pipefail + set -e 会让整个打包在 grep 处退出。
+  value=$(grep -E "^${key}=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true)
   [[ -n "$value" ]] && printf '%s=%s\n' "$key" "$value" >> "$STAGE/ENV.OVERRIDES"
 done
 

@@ -10,7 +10,11 @@ from fastapi.staticfiles import StaticFiles
 from app.api import analyze, health, recognize, train, viz
 from app import admission, obs, sso
 from app.config import settings
+from app.logging_setup import configure_logging
 from app.services import image_fetch
+
+
+configure_logging()
 
 
 @asynccontextmanager

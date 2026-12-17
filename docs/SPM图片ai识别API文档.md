@@ -117,3 +117,27 @@ curl -X POST http://10.51.13.7:8020/v1/recognize \
 | 413  | 图片超过 15MB                                                                      | 压缩后重传                             |
 | 429  | 并发/限流拒绝                                                                      | 稍后重试                               |
 | 500  | 服务异常                                                                           | 重试                                   |
+
+## 6. 服务端日志（v3.2.2 起）
+
+每次 `/v1/recognize` 会输出一条 `spm.recognize` INFO 日志，默认写入容器 stdout：
+
+```text
+2026-12-16 ... INFO spm.recognize recognize scene=frame_vin status=200 elapsed_ms=1439.2 rid=... source=file image_url=https://oss/.../afterSale/161628512418000.png filename=... bytes=150204 sha256=... result={"vin":"LJ1ER4CU4T3307557"} message=识别成功
+```
+
+- `rid` 来自请求头 `X-Request-Id`，未传则服务端生成；
+- `source=file` 时记录 `filename` / `bytes` / `sha256`；`source=url` 时记录去掉签名 query 的 `image_url`；
+- 文件上传如果通过 `X-Image-Url` 带了来源 URL，会一起记录；
+- `result` 是接口返回的 `data`（可能包含 VIN/车牌，日志按内部敏感数据管理）；
+- 日志级别由 `SPM_LOG_LEVEL` 控制，默认 `INFO`。
+
+可选请求头（仅用于日志关联，不参与识别）：
+
+| Header | 说明 |
+|---|---|
+| `X-Request-Id` | 调用方 traceId；服务端会沿用到响应和日志里的 `rid` |
+| `X-Image-Url` | 上传 `image` 文件时附带的来源 URL；只记录、不下载、不校验 |
+
+> 只上传文件、又不传 `X-Image-Url` 时，服务端客观上拿不到来源 URL，只能记录文件名和内容 SHA256；
+> 需要按图片 URL 定位时，请在请求里传 `image_url` 或 `X-Image-Url`。
